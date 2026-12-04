@@ -125,6 +125,7 @@ impl<'a> PdfGenerator<'a> {
                                 rubar_core::gs1::format_human_readable(&fields)
                             }
                             crate::types::BarcodeKind::Code128 => b.value.clone(),
+                            crate::types::BarcodeKind::UpcA => upc_a_digits(&b.value)?,
                         };
                         let resolved = runs::resolve(
                             &hr_text, &chain_refs, &chain_names, MissingGlyphPolicy::Drop,
@@ -807,8 +808,15 @@ impl<'a> PdfGenerator<'a> {
         // Save state to isolate graphics state changes
         content.save_state();
 
+        if barcode.kind == BarcodeKind::UpcA {
+            self.render_upc_a(content, barcode, page_height, alias_to_ps)?;
+            let _ = font_embedders;
+            content.restore_state();
+            return Ok(());
+        }
+
         let (symbols, human_readable_text) = match barcode.kind {
-            BarcodeKind::Code128 => {
+            BarcodeKind::Code128 | BarcodeKind::UpcA => {
                 // Plain Code 128: a single Data symbol is enough — with no start
                 // symbol specified, rubar_core::encode_code128 plans a minimal
                 // A/B/C encoding, packing digit runs into Code C.
@@ -858,29 +866,17 @@ impl<'a> PdfGenerator<'a> {
         // Draw human readable text
         if barcode.human_readable {
             let font = self.resources.get_font(&barcode.font)?;
-            let ps_name = alias_to_ps
-                .get(&barcode.font)
-                .expect("barcode font alias was collected in first pass");
-
-            let chain_refs: Vec<&LoadedFont> = vec![font];
-            let chain_names: Vec<&str> = vec![barcode.font.as_str()];
-            let resolved = runs::resolve(
-                &human_readable_text, &chain_refs, &chain_names, MissingGlyphPolicy::Drop,
-            )?;
-            let text_width = runs::measure(&resolved, &chain_refs, barcode.font_size);
-            let text_x = barcode.x + (barcode.w - text_width) / 2.0;
-
             let ascender_pts = font.ascender_pts(barcode.font_size);
             let text_y = bar_bottom_y - 2.0 - ascender_pts;
-
-            content.begin_text();
-            content.set_font(Name(ps_name.as_bytes()), barcode.font_size);
-            content.next_line(text_x, text_y);
-            for run in runs::group_runs(&resolved, &chain_names) {
-                let bytes = encode_glyphs(&run.glyphs);
-                content.show(Str(&bytes));
-            }
-            content.end_text();
+            self.draw_barcode_text(
+                content,
+                barcode,
+                alias_to_ps,
+                &human_readable_text,
+                TextAlign::Center,
+                barcode.x + barcode.w / 2.0,
+                text_y,
+            )?;
         }
 
         // Silence unused-parameter warning when human_readable is false.
@@ -888,6 +884,117 @@ impl<'a> PdfGenerator<'a> {
 
         content.restore_state();
 
+        Ok(())
+    }
+
+    /// UPC-A: the 95-module symbol across `w`, from rubar_core.
+    ///
+    /// With human-readable text, as printed on retail packaging: the guard
+    /// bars and the bars of the first and last digit run down into the
+    /// digits' band, digits 2-6 and 7-11 sit centred under each half, and
+    /// the first and last digit sit outside the bars, one module clear of
+    /// them. Those two are drawn left of `x` and right of `x + w`, in the
+    /// quiet zone the symbol needs anyway.
+    fn render_upc_a(
+        &self,
+        content: &mut Content,
+        barcode: &BarcodeElement,
+        page_height: f32,
+        alias_to_ps: &BTreeMap<String, String>,
+    ) -> Result<()> {
+        let digits = upc_a_digits(&barcode.value)?;
+        let geometry = rubar_core::encode_upc_a(&digits).map_err(|e| {
+            RupdfError::InvalidBarcode {
+                value: barcode.value.clone(),
+                reason: e.to_string(),
+            }
+        })?;
+        let module = barcode.w / geometry.total_modules as f32;
+        let top_y = page_height - barcode.y;
+
+        let (bar_height, long_bar_height) = if barcode.human_readable {
+            let short = barcode.h - barcode.font_size - 4.0;
+            // GS1: the long bars extend five modules past the others, but
+            // never past the element.
+            (short, (short + 5.0 * module).min(barcode.h))
+        } else {
+            (barcode.h, barcode.h)
+        };
+        if bar_height <= 0.0 {
+            return Err(RupdfError::InvalidBarcode {
+                value: barcode.value.clone(),
+                reason: format!(
+                    "h {} leaves no room for the bars under a {}pt human-readable line",
+                    barcode.h, barcode.font_size
+                ),
+            });
+        }
+
+        content.set_fill_rgb(0.0, 0.0, 0.0);
+        for bar in &geometry.bars {
+            let height = if barcode.human_readable && upc_a_long_bar(bar.x) {
+                long_bar_height
+            } else {
+                bar_height
+            };
+            content.rect(
+                barcode.x + bar.x as f32 * module,
+                top_y - height,
+                bar.width as f32 * module,
+                height,
+            );
+            content.fill_nonzero();
+        }
+
+        if barcode.human_readable {
+            let font = self.resources.get_font(&barcode.font)?;
+            let text_y = top_y - bar_height - 2.0 - font.ascender_pts(barcode.font_size);
+            let pieces = [
+                (&digits[0..1], TextAlign::Right, barcode.x - module),
+                (&digits[1..6], TextAlign::Center, barcode.x + 27.5 * module),
+                (&digits[6..11], TextAlign::Center, barcode.x + 67.5 * module),
+                (&digits[11..12], TextAlign::Left, barcode.x + barcode.w + module),
+            ];
+            for (text, align, anchor_x) in pieces {
+                self.draw_barcode_text(content, barcode, alias_to_ps, text, align, anchor_x, text_y)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Draw one line of a barcode's human-readable text in its font,
+    /// `align`ed on `anchor_x`, with its baseline at `baseline_y`.
+    fn draw_barcode_text(
+        &self,
+        content: &mut Content,
+        barcode: &BarcodeElement,
+        alias_to_ps: &BTreeMap<String, String>,
+        text: &str,
+        align: TextAlign,
+        anchor_x: f32,
+        baseline_y: f32,
+    ) -> Result<()> {
+        let font = self.resources.get_font(&barcode.font)?;
+        let ps_name = alias_to_ps
+            .get(&barcode.font)
+            .expect("barcode font alias was collected in first pass");
+        let chain_refs: Vec<&LoadedFont> = vec![font];
+        let chain_names: Vec<&str> = vec![barcode.font.as_str()];
+        let resolved = runs::resolve(text, &chain_refs, &chain_names, MissingGlyphPolicy::Drop)?;
+        let width = runs::measure(&resolved, &chain_refs, barcode.font_size);
+        let x = match align {
+            TextAlign::Left => anchor_x,
+            TextAlign::Center => anchor_x - width / 2.0,
+            TextAlign::Right => anchor_x - width,
+        };
+        content.begin_text();
+        content.set_font(Name(ps_name.as_bytes()), barcode.font_size);
+        content.next_line(x, baseline_y);
+        for run in runs::group_runs(&resolved, &chain_names) {
+            let bytes = encode_glyphs(&run.glyphs);
+            content.show(Str(&bytes));
+        }
+        content.end_text();
         Ok(())
     }
 
@@ -1213,4 +1320,34 @@ fn parse_pdf_date(s: &str) -> Option<Date> {
     }
 
     Some(date)
+}
+
+/// The 12 digits a UPC-A element encodes: its value, with the check digit
+/// appended when 11 digits were given. A wrong check digit on a 12-digit
+/// value is left for rubar_core to refuse.
+pub(crate) fn upc_a_digits(value: &str) -> Result<String> {
+    let invalid = |reason: &str| RupdfError::InvalidBarcode {
+        value: value.to_string(),
+        reason: reason.to_string(),
+    };
+    if !value.chars().all(|c| c.is_ascii_digit()) {
+        return Err(invalid("UPC-A encodes digits only"));
+    }
+    match value.len() {
+        12 => Ok(value.to_string()),
+        11 => {
+            let digits: Vec<u32> = value.chars().map(|c| c.to_digit(10).unwrap()).collect();
+            let odd: u32 = digits.iter().step_by(2).sum();
+            let even: u32 = digits.iter().skip(1).step_by(2).sum();
+            let check = (10 - (odd * 3 + even) % 10) % 10;
+            Ok(format!("{value}{check}"))
+        }
+        _ => Err(invalid("UPC-A takes 11 digits, or 12 with the check digit")),
+    }
+}
+
+/// Whether the UPC-A bar starting at `module` runs down into the digits'
+/// band: the three guards, and the bars of the first and last digit.
+fn upc_a_long_bar(module: u32) -> bool {
+    module < 10 || (45..50).contains(&module) || module >= 85
 }

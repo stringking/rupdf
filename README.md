@@ -9,7 +9,7 @@ A fast, minimal PDF renderer in Rust with Python bindings. Takes pre-laid-out pa
 - **Rectangles** with stroke, fill, and rounded corners
 - **Lines** with configurable width
 - **Images** (PNG, JPEG, WebP, SVG)
-- **Barcodes** (Code 128, GS1-128), **Data Matrix** (incl. GS1 DataMatrix), and **QR codes**
+- **Barcodes** (Code 128, GS1-128, UPC-A), **Data Matrix** (incl. GS1 DataMatrix), and **QR codes**
 - **Font subsetting** - embeds only used glyphs
 - **Compression** - optional zlib compression
 
@@ -300,6 +300,29 @@ after variable-length fields, and fixed-length AIs (00, 01-04, 11-19, 20,
     "human_readable": True,  # renders the parenthesized form below the bars
     "font": "font_ref",
     "font_size": 9
+}
+```
+
+### UPC-A
+
+The bars span `w` (95 modules). `value` is 11 digits, or 12 with a check digit
+that must be right. With `human_readable`, the digits are printed the retail
+way: the guard bars and the first and last digit's bars run down into the
+digits, digits 2-6 and 7-11 sit under each half, and the first and last digit
+sit outside the bars, one module clear of them. Leave a quiet zone (9 modules
+is the GS1 minimum) either side for them.
+
+```python
+{
+    "type": "upc_a",         # also "upca" or "upc-a"
+    "x": 14,
+    "y": 4,
+    "w": 85,
+    "h": 34,
+    "value": "19537620368",  # the check digit (8) is added
+    "human_readable": True,
+    "font": "font_ref",
+    "font_size": 8
 }
 ```
 

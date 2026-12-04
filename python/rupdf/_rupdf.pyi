@@ -123,6 +123,26 @@ class GS1_128Element(TypedDict, total=False):
     font_size: float
 
 
+class UpcAElement(TypedDict, total=False):
+    """UPC-A barcode.
+
+    `value` is 11 digits, or 12 with a check digit that must be right. `w` is
+    the width of the bars (95 modules). With `human_readable`, the first and
+    last digits are drawn outside the bars, one module clear of them, so
+    leave a quiet zone either side.
+    """
+
+    type: Literal["upc_a", "upca", "upc-a"]
+    x: float
+    y: float
+    w: float
+    h: float
+    value: str
+    human_readable: bool
+    font: str
+    font_size: float
+
+
 class QRCodeElement(TypedDict, total=False):
     type: Literal["qrcode", "qr"]
     x: float
@@ -167,6 +187,7 @@ Element = Union[
     ImageElement,
     BarcodeElement,
     GS1_128Element,
+    UpcAElement,
     QRCodeElement,
     DataMatrixElement,
 ]

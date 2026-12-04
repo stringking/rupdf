@@ -457,6 +457,29 @@ def build_document(fonts: dict, images: dict) -> dict:
     })
     y += 90
 
+    # UPC-A barcode; the first and last digits sit outside the bars
+    elements_page1.append({
+        "type": "upc_a",
+        "x": MARGIN + 12,
+        "y": y,
+        "w": 150,
+        "h": 70,
+        "value": "19537620368",
+        "human_readable": True,
+        "font": default_font,
+        "font_size": 10,
+    })
+    elements_page1.append({
+        "type": "text",
+        "x": MARGIN,
+        "y": y + 80,
+        "text": "UPC-A with its check digit added",
+        "font": default_font,
+        "size": 9,
+        "color": (0, 0, 0, 255),
+    })
+    y += 100
+
     # --- QR CODE SECTION ---
     elements_page1.append({
         "type": "text",

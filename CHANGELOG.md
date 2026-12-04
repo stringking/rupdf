@@ -4,6 +4,19 @@ All notable changes to this project are documented here. The format is based
 on [Keep a Changelog](https://keepachangelog.com/), and this project adheres
 to [Semantic Versioning](https://semver.org/).
 
+## [0.5.0] - 2026-12-04
+
+### Added
+
+- **UPC-A barcodes** (`"type": "upc_a"`, also `"upca"` and `"upc-a"`). The
+  bars come from rubar-core's encoder and span `w`. `value` is 11 digits, or
+  12 with a check digit; a wrong check digit or anything but digits raises
+  `RupdfError`. With `human_readable`, the digits are drawn the retail way:
+  the guard bars and the first and last digit's bars run five modules into
+  the digits' band, digits 2-6 and 7-11 sit centred under each half, and the
+  first and last digit sit outside the bars, one module clear. An `h` too
+  short to leave room for the bars under the text raises.
+
 ## [0.4.3] - 2026-11-02
 
 ### Fixed

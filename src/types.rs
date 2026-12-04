@@ -269,9 +269,13 @@ pub enum BarcodeKind {
     /// GS1-128: Code 128 with FNC1 designator and Application Identifiers.
     /// `value` is a parenthesized string like `(01)12345678901234(10)BATCH`.
     Gs1_128,
+    /// UPC-A: 11 digits, or 12 with a check digit that is verified.
+    /// `w` is the width of the bars (95 modules); with human-readable text
+    /// the first and last digits are drawn outside it, in the quiet zone.
+    UpcA,
 }
 
-/// Barcode element (Code 128 / GS1-128)
+/// Barcode element (Code 128 / GS1-128 / UPC-A)
 #[derive(Debug, Clone)]
 pub struct BarcodeElement {
     pub kind: BarcodeKind,
@@ -593,9 +597,11 @@ impl Element {
                 }))
             }
 
-            "barcode" | "barcode128" | "gs1_128" | "gs1-128" | "gs1" => {
+            "barcode" | "barcode128" | "gs1_128" | "gs1-128" | "gs1" | "upc_a" | "upca"
+            | "upc-a" => {
                 let kind = match element_type.as_str() {
                     "gs1_128" | "gs1-128" | "gs1" => BarcodeKind::Gs1_128,
+                    "upc_a" | "upca" | "upc-a" => BarcodeKind::UpcA,
                     _ => BarcodeKind::Code128,
                 };
                 Ok(Element::Barcode(BarcodeElement {
